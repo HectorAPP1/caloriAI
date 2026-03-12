@@ -1,0 +1,861 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>CaloriAI APP</title>
+
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="CaloriAI">
+    <meta name="theme-color" content="#f9fafb">
+
+    <link rel="apple-touch-icon" href="icons/icon-192x192.png">
+    <link rel="icon" href="icons/favicon.ico">
+    <link rel="manifest" href="manifest.json">
+
+    <script src="https://www.gstatic.com/firebasejs/9.15.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.15.0/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.15.0/firebase-firestore-compat.js"></script>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            -webkit-font-smoothing: antialiased;
+            -moz-osx-font-smoothing: grayscale;
+            padding-top: env(safe-area-inset-top);
+        }
+        @import url('https://rsms.me/inter/inter.css');
+        .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24; }
+        .animate-fade-in { animation: fadeIn 0.5s ease-in-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .no-select { -webkit-touch-callout: none; -webkit-user-select: none; -moz-user-select: none; -ms-user-select: none; user-select: none; }
+        .pulse { animation: pulse-animation 1.5s infinite; }
+        @keyframes pulse-animation { 0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); } 70% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); } 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); } }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script>
+    function registerServiceWorker() {
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('/service-worker.js')
+                .then(registration => console.log('Service Worker registrado con éxito:', registration.scope))
+                .catch(error => console.log('Fallo al registrar el Service Worker:', error));
+        }
+    }
+    window.addEventListener('load', registerServiceWorker);
+    </script>
+    
+    <script type="text/babel">
+        // --- INICIALIZACIÓN DE FIREBASE ---
+        const firebaseConfig = {
+            // --- ¡IMPORTANTE! ---
+            apiKey: "AIzaSyAd3wkFp3Ruy_27ZTJLIn7EPm2NLrULaO4",
+    authDomain: "caloriai-9d1bb.firebaseapp.com",
+    projectId: "caloriai-9d1bb",
+    storageBucket: "caloriai-9d1bb.firebasestorage.app",
+    messagingSenderId: "620415822719",
+    appId: "1:620415822719:web:112bfadaeb85645419c84a",
+    measurementId: "G-L239CNLGLJ"
+        };
+        const app = firebase.initializeApp(firebaseConfig);
+        const auth = firebase.auth();
+        const db = firebase.firestore();
+        
+        const { useState, useEffect, useRef, useMemo } = React;
+        const APP_VERSION = "2.0-Unified";
+
+        // --- COMPONENTES DE SKELETON Y UTILIDADES (SIN CAMBIOS) ---
+        const HistoryItemSkeleton = () => ( <div className="flex items-start p-4 border rounded-lg bg-white animate-pulse"><div className="w-20 h-20 bg-gray-300 rounded-md mr-4"></div><div className="flex-grow space-y-3 mt-1"><div className="w-3/4 h-5 bg-gray-300 rounded"></div><div className="w-1/2 h-4 bg-gray-300 rounded"></div><div className="w-1/4 h-4 bg-gray-300 rounded"></div></div></div>);
+        const MainAppSkeleton = () => ( <div className="min-h-screen bg-gray-50 flex justify-center items-center"><div className="animate-spin rounded-full h-16 w-16 border-b-2 border-green-500"></div></div>);
+        const GENDERS = ['Masculino', 'Femenino', 'Otro'];
+        const GOALS = ['Bajar de peso', 'Mantener peso', 'Aumentar de peso'];
+        const DIETS = ['Ninguna', 'Vegetariana', 'Vegana', 'Sin Gluten', 'Keto'];
+        const COMMON_ALLERGIES = ['Ninguna', 'Maní', 'Mariscos', 'Lácteos', 'Gluten', 'Soya'];
+        const COMMON_CONDITIONS = ['Ninguna', 'Diabetes', 'Hipertensión', 'Colesterol Alto', 'Gastritis','Anemia'];
+        const ACTIVITY_LEVELS = [ { key: 'sedentary', name: 'Sedentario', desc: 'Poco o ningún ejercicio' }, { key: 'light', name: 'Ligero', desc: 'Ejercicio 1-3 días/semana' }, { key: 'moderate', name: 'Moderado', desc: 'Ejercicio 3-5 días/semana' }, { key: 'active', name: 'Activo', desc: 'Ejercicio 6-7 días/semana' }];
+        const ConfidenceChip = ({ level }) => {
+    // 1. Maneja el caso de que no haya un nivel de confianza
+    if (typeof level !== 'string' || !level) {
+        return <div className="px-2 py-1 text-xs font-semibold rounded-full bg-gray-200 text-gray-700 inline-block">Confianza: No disponible</div>;
+    }
+
+    // 2. Normaliza la respuesta de la IA para entender sinónimos
+    const normalizedLevel = level.toLowerCase();
+    let key;
+    if (normalizedLevel.includes('alt')) {
+        key = 'alta';
+    } else if (normalizedLevel.includes('medi') || normalizedLevel.includes('moderado')) {
+        key = 'media';
+    } else {
+        key = 'baja';
+    }
+
+    // 3. Define los estilos según la clave normalizada
+    const styles = {
+        alta: 'bg-green-100 text-green-800',
+        media: 'bg-yellow-100 text-yellow-800',
+        baja: 'bg-red-100 text-red-800',
+    };
+
+    // 4. Devuelve el componente completo y estilizado
+    return (
+        <div className={`px-3 py-1 text-sm font-medium rounded-full inline-block ${styles[key]}`}>
+            Confianza: {level}
+        </div>
+    );
+};
+        const calculateAge = (dob) => { if (!dob) return ''; const birthDate = new Date(dob.year, dob.month - 1, dob.day); const today = new Date(); let age = today.getFullYear() - birthDate.getFullYear(); const m = today.getMonth() - birthDate.getMonth(); if (m < 0 || (m === 0 && today.getDate() < birthDate.getDate())) { age--; } return age; };
+        const getInitials = (name) => (name || '').split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2);
+        const calculateDailyGoals = (profile) => { if (!profile || !profile.weight || !profile.height || !profile.dob || !profile.gender || !profile.goal || !profile.activityLevel) { return { calories: 2000, protein: 150, carbs: 200, fat: 66 }; } const age = calculateAge(profile.dob); let bmr; if (profile.gender.toLowerCase() === 'masculino') { bmr = 10 * profile.weight + 6.25 * profile.height - 5 * age + 5; } else { bmr = 10 * profile.weight + 6.25 * profile.height - 5 * age - 161; } const activityMultipliers = { sedentary: 1.2, light: 1.375, moderate: 1.55, active: 1.725 }; const tdee = bmr * (activityMultipliers[profile.activityLevel] || 1.375); let calorieGoal = tdee; if (profile.goal === 'Bajar de peso') calorieGoal -= 500; if (profile.goal === 'Aumentar de peso') calorieGoal += 500; calorieGoal = Math.round(calorieGoal); const proteinGrams = Math.round((calorieGoal * 0.3) / 4); const fatGrams = Math.round((calorieGoal * 0.25) / 9); const carbsGrams = Math.round((calorieGoal * 0.45) / 4); return { calories: calorieGoal, protein: proteinGrams, carbs: carbsGrams, fat: fatGrams }; };
+        const Icon = ({ name, className, style }) => ( <span className={`material-symbols-outlined ${className}`} style={style}>{name}</span> );
+        const isSameDay = (date1, date2) => { if (!date1 || !date2) return false; const d1 = new Date(date1); const d2 = new Date(date2); return d1.getFullYear() === d2.getFullYear() && d1.getMonth() === d2.getMonth() && d1.getDate() === d2.getDate(); };
+
+        // --- COMPONENTE DE AUTENTICACIÓN (ACTUALIZADO) ---
+        const AuthComponent = () => {
+            const [isLogin, setIsLogin] = useState(true);
+            const [email, setEmail] = useState('');
+            const [password, setPassword] = useState('');
+            const [error, setError] = useState('');
+            const [message, setMessage] = useState(''); // Estado para mensajes de éxito (verde)
+            const [passwordVisible, setPasswordVisible] = useState(false); // Estado para el ojo
+
+            const handleSubmit = async (e) => {
+                e.preventDefault();
+                setError('');
+                setMessage('');
+                try {
+                    if (isLogin) {
+                        await auth.signInWithEmailAndPassword(email, password);
+                    } else {
+                        await auth.createUserWithEmailAndPassword(email, password);
+                    }
+                } catch (err) {
+                    switch (err.code) {
+                        case 'auth/user-not-found': setError('No se encontró ningún usuario con ese correo.'); break;
+                        case 'auth/wrong-password': setError('La contraseña es incorrecta.'); break;
+                        case 'auth/email-already-in-use': setError('El correo electrónico ya está en uso.'); break;
+                        default: setError('Ocurrió un error. Por favor, inténtalo de nuevo.');
+                    }
+                }
+            };
+
+            const handlePasswordReset = async () => {
+                setError('');
+                setMessage('');
+                if (!email) {
+                    setError('Por favor, ingresa tu correo para restablecer la contraseña.');
+                    return;
+                }
+                try {
+                    await auth.sendPasswordResetEmail(email);
+                    setMessage('¡Revisa tu correo! Se ha enviado un enlace para restablecer tu contraseña.');
+                } catch (err) {
+                    setError('Error al enviar el correo. Verifica que el correo sea correcto.');
+                }
+            };
+
+            return (
+                <div className="min-h-screen bg-gray-50 flex flex-col justify-center items-center p-4 animate-fade-in">
+                    <div className="w-full max-w-sm bg-white p-8 rounded-2xl shadow-lg border">
+                        <div className="text-center mb-8">
+                            <img src="icons/icon-192x192.png" alt="Logo" className="w-20 h-20 mx-auto mb-4"/>
+                            <h1 className="text-3xl font-bold text-gray-800">CaloriAI</h1>
+                            <p className="text-gray-500">{isLogin ? 'Inicia sesión para continuar' : 'Crea tu cuenta para empezar'}</p>
+                        </div>
+                        <form onSubmit={handleSubmit} className="space-y-4">
+                            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Correo electrónico" className="w-full p-3 border-2 rounded-lg" required />
+                            
+                            {/* --- CAMPO DE CONTRASEÑA CON OJO --- */}
+                            <div className="relative">
+                                <input 
+                                    type={passwordVisible ? 'text' : 'password'} 
+                                    value={password} 
+                                    onChange={(e) => setPassword(e.target.value)} 
+                                    placeholder="Contraseña" 
+                                    className="w-full p-3 border-2 rounded-lg pr-10" 
+                                    minLength="6" required 
+                                />
+                                <button 
+                                    type="button"
+                                    onClick={() => setPasswordVisible(!passwordVisible)}
+                                    className="absolute inset-y-0 right-0 flex items-center pr-3 text-gray-400 hover:text-gray-600"
+                                >
+                                    {passwordVisible ? <Icon name="visibility_off" /> : <Icon name="visibility" />}
+                                </button>
+                            </div>
+
+                            {/* --- BOTÓN DE OLVIDÉ MI CONTRASEÑA (SOLO EN LOGIN) --- */}
+                            {isLogin && (
+                                <div className="text-right">
+                                    <button 
+                                        type="button" 
+                                        onClick={handlePasswordReset} 
+                                        className="text-sm font-semibold text-green-600 hover:underline"
+                                    >
+                                        ¿Olvidaste tu contraseña?
+                                    </button>
+                                </div>
+                            )}
+
+                            <button type="submit" className="w-full bg-green-500 text-white font-bold py-3 px-4 rounded-lg hover:bg-green-600">{isLogin ? 'Iniciar Sesión' : 'Crear Cuenta'}</button>
+                        </form>
+
+                        {/* --- MENSAJES DE ERROR Y ÉXITO --- */}
+                        {error && <p className="text-red-500 text-sm text-center mt-4">{error}</p>}
+                        {message && <p className="text-green-600 text-sm text-center mt-4">{message}</p>}
+                        
+                        <p className="text-center text-sm text-gray-600 mt-6">
+                            {isLogin ? '¿No tienes una cuenta? ' : '¿Ya tienes una cuenta? '}
+                            <button onClick={() => { setIsLogin(!isLogin); setError(''); setMessage(''); }} className="font-semibold text-green-600 hover:underline">{isLogin ? 'Regístrate' : 'Inicia Sesión'}</button>
+                        </p>
+                    </div>
+                </div>
+            );
+        };
+        
+        // --- TODOS LOS COMPONENTES VISUALES (ONBOARDING, MODALES, ETC.) SE MANTIENEN IGUAL ---
+        const MenuDisplay = ({ menuData }) => { if (!menuData || typeof menuData !== 'object') { return <p className="text-gray-500">No hay información del menú.</p>; } const meals = Object.entries(menuData).filter(([key]) => key.toLowerCase() !== 'title'); return (<div className="space-y-4 text-sm">{meals.map(([mealType, mealDetails]) => (<div key={mealType} className="p-3 bg-gray-50 rounded-lg border"><h4 className="font-bold capitalize text-green-700">{mealType.replace('_', ' ')}</h4><p className="font-semibold text-gray-800 mt-1">{mealDetails.nombre}</p><p className="text-xs text-gray-500">{mealDetails.descripcion}</p></div>))}</div>); };
+        const RecipeDisplay = ({ recipeData }) => { if (!recipeData) { return <p className="text-gray-500">No hay información de la receta.</p>; } return (<div className="space-y-4 text-sm">{recipeData.descripcion && <p className="text-gray-600 mb-4">{recipeData.descripcion}</p>}<div><h4 className="font-bold text-green-700 mb-2">Ingredientes:</h4><ul className="list-disc list-inside bg-gray-50 p-3 rounded-lg border space-y-1">{recipeData.ingredientes?.map((ing, index) => <li key={index}>{ing}</li>) || <li>No hay ingredientes.</li>}</ul></div><div><h4 className="font-bold text-green-700 mb-2">Preparación:</h4><ol className="list-decimal list-inside space-y-2 bg-gray-50 p-3 rounded-lg border">{recipeData.instrucciones?.map((step, index) => <li key={index}>{step}</li>) || <li>No hay instrucciones.</li>}</ol></div></div>); };
+        const GenericModal = ({ title, content, onClose, isLoading, type }) => { const renderContent = () => { if (isLoading) { return <div className="flex justify-center items-center h-48"><div className="animate-spin rounded-full h-12 w-12 border-b-2 border-green-500"></div></div>; } if (Array.isArray(content)) { return (<div className="space-y-4">{content.map((paragraph, index) => { const paragraphClass = paragraph.isHighlighted ? "bg-green-50 border-l-4 border-green-400 p-3 rounded-r-lg text-green-800 font-medium" : "text-gray-600"; return <p key={index} className={paragraphClass}>{paragraph.text}</p>; })}</div>); } switch (type) { case 'dailyMenu': return <MenuDisplay menuData={content} />; case 'singleRecipe': return <RecipeDisplay recipeData={content} />; default: return <p className="text-gray-600 whitespace-pre-wrap">{content}</p>; } }; return (<div className="fixed inset-0 bg-black bg-opacity-60 z-50 flex justify-center items-center p-4 animate-fade-in" onClick={onClose}><div className="bg-white rounded-2xl shadow-xl w-full max-w-md max-h-[80vh] flex flex-col" onClick={(e) => e.stopPropagation()}><header className="flex justify-between items-center p-4 border-b"><h3 className="text-xl font-bold text-gray-800">{title}</h3><button onClick={onClose} className="text-gray-400 hover:text-gray-700 p-1 rounded-full"><Icon name="close" /></button></header><main className="p-6 overflow-y-auto">{renderContent()}</main></div></div>); };
+        const MealDetailModal = ({ meal, onClose }) => {
+    if (!meal) return null;
+    const mealDate = meal.createdAt?.toDate ? meal.createdAt.toDate() : new Date(meal.createdAt);
+
+    return (
+        <div className="fixed inset-0 bg-black bg-opacity-60 z-50 flex justify-center items-center p-4 animate-fade-in" onClick={onClose}>
+            <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] flex flex-col" onClick={e => e.stopPropagation()}>
+                <header className="flex justify-between items-center p-4 border-b">
+                    <h3 className="text-xl font-bold text-gray-800">{meal.mealName}</h3>
+                    <p className="text-sm text-gray-500">{mealDate.toLocaleString('es-ES')}</p>
+                </header>
+                <main className="p-6 overflow-y-auto">
+                    <img src={meal.imageUrl} alt={meal.mealName} className="w-full h-64 object-cover rounded-lg mb-4"/>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div>
+                            <h4 className="font-bold text-green-700 mb-2">Análisis Nutricional</h4>
+                            {meal.analysis ? (
+                                <>
+                                    <p className="text-2xl font-bold text-gray-800">{meal.analysis.calorias_totales} <span className="text-lg font-normal">kcal</span></p>
+                                    <div className="mt-4"><MacroDisplay macros={meal.analysis.macros} /></div>
+                                    
+                                    {/* --- LÍNEA CORREGIDA --- */}
+                                    <div className="mt-4">
+                                        <ConfidenceChip level={meal.analysis.confianza_estimacion} />
+                                    </div>
+                                </>
+                            ) : <p>No hay análisis.</p>}
+                        </div>
+                        <div>
+                            <h4 className="font-bold text-green-700 mb-2">Ingredientes</h4>
+                            {meal.analysis && meal.analysis.ingredientes_detectados ? (
+                                <ul className="list-disc list-inside bg-gray-50 p-3 rounded-lg border space-y-1">
+                                    {meal.analysis.ingredientes_detectados.map((ing, i) => <li key={i}>{ing}</li>)}
+                                </ul>
+                            ) : <p>No se detectaron.</p>}
+                        </div>
+                    </div>
+                    {meal.analysis?.consejo_saludable && (
+                        <div className="mt-6 bg-blue-50 border-l-4 border-blue-400 p-4 rounded-r-lg">
+                            <h4 className="font-bold text-blue-800 mb-1">Consejo Saludable</h4>
+                            <p className="text-sm text-blue-700">{meal.analysis.consejo_saludable}</p>
+                        </div>
+                    )}
+                </main>
+                <footer className="p-4 border-t">
+                    <button onClick={onClose} className="w-full bg-gray-200 text-gray-800 font-bold py-2 px-4 rounded-lg">Cerrar</button>
+                </footer>
+            </div>
+        </div>
+    ); 
+};
+        const AnalysisLoader = () => ( <div className="absolute inset-0 bg-white bg-opacity-80 flex flex-col justify-center items-center z-10"><div className="animate-spin rounded-full h-16 w-16 border-b-2 border-green-500"></div><p className="mt-4 text-lg font-semibold text-gray-700">Analizando...</p></div>);
+        const MacroDisplay = ({ macros }) => { if (!macros) return null; const macroData = [ { name: 'Proteínas', value: macros.proteinas, color: 'blue' }, { name: 'Carbohidratos', value: macros.carbohidratos, color: 'amber' }, { name: 'Grasas', value: macros.grasas, color: 'purple' }, ]; return (<div className="space-y-2">{macroData.map(m => (<div key={m.name} className="flex justify-between items-center text-sm"><span className={`font-semibold text-${m.color}-600`}>{m.name}</span><span className="font-mono text-gray-700">{m.value}g</span></div>))}</div>); };
+        const OnboardingWizard = ({ onOnboardingComplete }) => { const [step, setStep] = useState(1); const [profile, setProfile] = useState({ name: '', avatar: null, gender: '', height: 170, weight: 70, dob: { day: 15, month: 6, year: 1990 }, goal: '', diet: '', activityLevel: 'light', conditions: ['Ninguna'], allergies: ['Ninguna'], otherAllergy: '', otherCondition: '' }); const [avatarPreview, setAvatarPreview] = useState(null); const totalSteps = 11; const handleNext = () => setStep(s => Math.min(s + 1, totalSteps)); const handleBack = () => setStep(s => Math.max(s - 1, 1)); const updateProfile = (field, value) => { setProfile(p => ({ ...p, [field]: value })); }; const handleMultiSelect = (field, value) => { setProfile(p => { const current = p[field] || []; if (value === 'Ninguna') return { ...p, [field]: ['Ninguna'] }; let newValues = current.filter(v => v !== 'Ninguna'); if (newValues.includes(value)) { newValues = newValues.filter(v => v !== value); } else { newValues.push(value); } if (newValues.length === 0) newValues.push('Ninguna'); return { ...p, [field]: newValues }; }); }; const handleOtherInputChange = (field, otherField, value) => { setProfile(p => { let newState = { ...p, [otherField]: value }; const currentArray = newState[field] || []; if (value.trim().length > 0 && currentArray.includes('Ninguna')) { newState[field] = currentArray.filter(item => item !== 'Ninguna'); } else if (value.trim().length === 0 && currentArray.length === 0) { newState[field] = ['Ninguna']; } return newState; }); }; const handleAvatarChange = (e) => { const file = e.target.files[0]; if (file) { const reader = new FileReader(); reader.onloadend = () => { setAvatarPreview(reader.result); updateProfile('avatar', reader.result); }; reader.readAsDataURL(file); } }; const handleFinishOnboarding = () => { let finalProfile = { ...profile }; const otherAllergy = (finalProfile.otherAllergy || '').trim(); if (otherAllergy && !finalProfile.allergies.some(a => a.toLowerCase() === otherAllergy.toLowerCase())) { finalProfile.allergies.push(otherAllergy); } if (finalProfile.allergies.length > 1) finalProfile.allergies = finalProfile.allergies.filter(a => a !== 'Ninguna'); finalProfile.otherAllergy = ''; const otherCondition = (finalProfile.otherCondition || '').trim(); if (otherCondition && !finalProfile.conditions.some(c => c.toLowerCase() === otherCondition.toLowerCase())) { finalProfile.conditions.push(otherCondition); } if (finalProfile.conditions.length > 1) finalProfile.conditions = finalProfile.conditions.filter(c => c !== 'Ninguna'); finalProfile.otherCondition = ''; onOnboardingComplete(finalProfile); }; const renderStep = () => { switch (step) { case 1: return(<div><h2 className="text-2xl font-bold text-center">Bienvenido a CaloriAI</h2><p className="text-center text-gray-500 mt-2">Vamos a crear tu perfil.</p></div>); case 2: return(<div><h2 className="text-2xl font-bold text-center">¿Cuál es tu nombre?</h2><div className="mt-8 text-center"><label htmlFor="avatar-upload" className="cursor-pointer inline-block mb-4"><div className="w-24 h-24 rounded-full bg-gray-200 flex items-center justify-center text-3xl font-bold text-gray-500 overflow-hidden">{avatarPreview ? <img src={avatarPreview} className="w-full h-full object-cover"/> : getInitials(profile.name)}</div></label><input id="avatar-upload" type="file" className="hidden" accept="image/*" onChange={handleAvatarChange}/><input type="text" value={profile.name} onChange={(e) => updateProfile('name', e.target.value)} placeholder="Tu Nombre" className="w-full p-4 border-2 rounded-lg text-center"/></div></div>); case 3: return (<div><h2 className="text-2xl font-bold text-center">Género</h2><div className="mt-8 flex flex-col gap-4">{GENDERS.map(g => <button key={g} onClick={() => updateProfile('gender', g)} className={`p-4 border-2 rounded-lg ${profile.gender === g ? 'bg-green-500 text-white border-green-500' : 'bg-white'}`}>{g}</button>)}</div></div>); case 4: return (<div><h2 className="text-2xl font-bold text-center">Altura y peso</h2><div className="mt-8 space-y-4"><div className="flex items-center gap-2"><input type="range" min="120" max="220" value={profile.height} onChange={e => updateProfile('height', parseInt(e.target.value))} className="w-full"/><span className="font-bold w-20 text-center">{profile.height} cm</span></div><div className="flex items-center gap-2"><input type="range" min="40" max="150" value={profile.weight} onChange={e => updateProfile('weight', parseInt(e.target.value))} className="w-full"/><span className="font-bold w-20 text-center">{profile.weight} kg</span></div></div></div>); case 5: const days = Array.from({length: 31}, (_, i) => i+1); const months = Array.from({length: 12}, (_, i) => i+1); const years = Array.from({length: 80}, (_, i) => new Date().getFullYear() - 18 - i); return (<div><h2 className="text-2xl font-bold text-center">Fecha de Nacimiento</h2><div className="mt-8 flex gap-2"><select value={profile.dob.day} onChange={e => updateProfile('dob', {...profile.dob, day: parseInt(e.target.value)})} className="p-3 border-2 rounded-lg w-1/3"><option>Día</option>{days.map(d => <option key={d}>{d}</option>)}</select><select value={profile.dob.month} onChange={e => updateProfile('dob', {...profile.dob, month: parseInt(e.target.value)})} className="p-3 border-2 rounded-lg w-1/3"><option>Mes</option>{months.map(m => <option key={m}>{m}</option>)}</select><select value={profile.dob.year} onChange={e => updateProfile('dob', {...profile.dob, year: parseInt(e.target.value)})} className="p-3 border-2 rounded-lg w-1/3"><option>Año</option>{years.map(y => <option key={y}>{y}</option>)}</select></div></div>); case 6: return (<div><h2 className="text-2xl font-bold text-center">Tu objetivo</h2><div className="mt-8 flex flex-col gap-4">{GOALS.map(g => <button key={g} onClick={() => updateProfile('goal', g)} className={`p-4 border-2 rounded-lg ${profile.goal === g ? 'bg-green-500 text-white border-green-500' : 'bg-white'}`}>{g}</button>)}</div></div>); case 7: return (<div><h2 className="text-2xl font-bold text-center">¿Sigues alguna dieta?</h2><div className="mt-8 flex flex-col gap-4">{DIETS.map(d => <button key={d} onClick={() => updateProfile('diet', d)} className={`p-4 border-2 rounded-lg ${profile.diet === d ? 'bg-green-500 text-white border-green-500' : 'bg-white'}`}>{d}</button>)}</div></div>); case 8: return (<div><h2 className="text-2xl font-bold text-center">¿Tienes alergias?</h2><div className="mt-8 grid grid-cols-2 gap-4">{COMMON_ALLERGIES.map(a => <button key={a} onClick={() => handleMultiSelect('allergies', a)} className={`p-3 border-2 rounded-lg ${profile.allergies.includes(a) ? 'bg-green-500 text-white border-green-500' : 'bg-white'}`}>{a}</button>)}</div><div className="mt-4"><label>Otra:</label><input type="text" value={profile.otherAllergy} onChange={e => handleOtherInputChange('allergies', 'otherAllergy', e.target.value)} placeholder="Ej: Trigo" className="w-full p-2 mt-1 border-2 rounded-lg"/></div></div>); case 9: return (<div><h2 className="text-2xl font-bold text-center">¿Condiciones de salud?</h2><div className="mt-8 grid grid-cols-2 gap-4">{COMMON_CONDITIONS.map(c => <button key={c} onClick={() => handleMultiSelect('conditions', c)} className={`p-3 border-2 rounded-lg ${profile.conditions.includes(c) ? 'bg-green-500 text-white border-green-500' : 'bg-white'}`}>{c}</button>)}</div><div className="mt-4"><label>Otra:</label><input type="text" value={profile.otherCondition} onChange={e => handleOtherInputChange('conditions', 'otherCondition', e.target.value)} placeholder="Ej: Anemia" className="w-full p-2 mt-1 border-2 rounded-lg"/></div></div>); case 10: return (<div><h2 className="text-2xl font-bold text-center">Tu nivel de actividad</h2><div className="mt-8 flex flex-col gap-4">{ACTIVITY_LEVELS.map(l => <button key={l.key} onClick={() => updateProfile('activityLevel', l.key)} className={`p-4 border-2 rounded-lg text-left ${profile.activityLevel === l.key ? 'bg-green-500 text-white border-green-500' : 'bg-white'}`}><p className="font-semibold">{l.name}</p><p className="text-sm">{l.desc}</p></button>)}</div></div>); case 11: return (<div className="text-center flex flex-col items-center justify-center h-full"><Icon name="celebration" className="text-green-500 mb-6" style={{fontSize: '5rem'}} /><h2 className="text-3xl font-bold">¡Todo listo!</h2><p className="text-gray-600 mt-2 text-lg">Tu perfil está completo.</p></div>); default: return null; } }; return (<div className="min-h-screen bg-gray-50 flex flex-col animate-fade-in"><header className="mt-10 mb-6 px-6 flex-shrink-0"><div className="w-full bg-gray-200 rounded-full h-2.5"><div className="bg-green-500 h-2.5 rounded-full" style={{ width: `${(step / totalSteps) * 100}%`, transition: 'width 0.5s' }}/></div></header><main className="flex-grow flex flex-col justify-center py-4 px-6">{renderStep()}</main><footer className="pb-[calc(env(safe-area-inset-bottom,0px)+48px)] pt-4 px-6 flex-shrink-0"><div className="flex items-center gap-4">{step > 1 && (<button onClick={handleBack} className="p-3 bg-gray-200 rounded-lg"><Icon name="arrow_back"/></button>)}<button onClick={step === totalSteps ? handleFinishOnboarding : handleNext} className="w-full bg-green-500 text-white font-bold py-4 px-6 rounded-lg hover:bg-green-600 flex-1">{step === totalSteps ? 'Empezar' : 'Siguiente'}</button></div></footer></div>); };
+        const ProfileComponent = ({ profileData, onProfileSave, onLogout }) => { const [isEditing, setIsEditing] = useState(false); const [profile, setProfile] = useState(profileData); const [avatarPreview, setAvatarPreview] = useState(profileData.avatar); const [isSensitiveDataVisible, setIsSensitiveDataVisible] = useState(true); const fileInputRef = useRef(null); useEffect(() => { setProfile(profileData); setAvatarPreview(profileData.avatar); }, [profileData]); const handleAvatarChange = (e) => { const file = e.target.files[0]; if (file) { const reader = new FileReader(); reader.onloadend = () => { setAvatarPreview(reader.result); setProfile(p => ({ ...p, avatar: reader.result })); }; reader.readAsDataURL(file); } }; const handleOtherInputChange = (field, otherField, value) => { let newProfileState = { ...profile, [otherField]: value }; const currentArray = newProfileState[field] || []; if (value.trim().length > 0 && currentArray.includes('Ninguna')) { newProfileState[field] = currentArray.filter(item => item !== 'Ninguna'); } else if (value.trim().length === 0 && currentArray.length === 0) { newProfileState[field] = ['Ninguna']; } setProfile(newProfileState); }; const handleSave = () => { let profileToSave = { ...profile }; const otherAllergy = (profileToSave.otherAllergy || '').trim(); if (otherAllergy) { if (!profileToSave.allergies.some(a => a.toLowerCase() === otherAllergy.toLowerCase())) { profileToSave.allergies.push(otherAllergy); } } if (profileToSave.allergies.length > 1) { profileToSave.allergies = profileToSave.allergies.filter(a => a !== 'Ninguna'); } profileToSave.otherAllergy = ''; const otherCondition = (profileToSave.otherCondition || '').trim(); if (otherCondition) { if (!profileToSave.conditions.some(c => c.toLowerCase() === otherCondition.toLowerCase())) { profileToSave.conditions.push(otherCondition); } } if (profileToSave.conditions.length > 1) { profileToSave.conditions = profileToSave.conditions.filter(c => c !== 'Ninguna'); } profileToSave.otherCondition = ''; onProfileSave(profileToSave); setIsEditing(false); }; const handleMultiSelectChange = (field, value) => { const currentValues = profile[field] || []; if (value === 'Ninguna') { setProfile(p => ({ ...p, [field]: ['Ninguna'] })); return; } let newValues = currentValues.filter(v => v !== 'Ninguna'); if (newValues.includes(value)) { newValues = newValues.filter(v => v !== value); } else { newValues.push(value); } if (newValues.length === 0) { newValues.push('Ninguna'); } setProfile(p => ({ ...p, [field]: newValues })); }; const InfoCard = ({icon, label, value, isEditing, children}) => (<div className="bg-gray-50 p-4 rounded-xl border"><div className="flex items-center text-gray-500 mb-2"><Icon name={icon} style={{fontSize: '1.25rem'}}/><span className="ml-2 text-sm font-semibold">{label}</span></div>{isEditing ? children : <p className="text-xl font-bold text-gray-800">{value}</p>}</div>); return (<div className="bg-white p-6 rounded-2xl shadow-lg border animate-fade-in"><div className="flex justify-between items-center mb-6"><h2 className="text-2xl font-bold text-gray-800">Mi Perfil</h2><div className="flex items-center gap-2"><button onClick={() => setIsSensitiveDataVisible(v => !v)} className="text-gray-500 hover:text-gray-800 p-2 rounded-full"><Icon name={isSensitiveDataVisible ? 'visibility_off' : 'visibility'}/></button>{!isEditing ? (<button onClick={() => setIsEditing(true)} className="flex items-center gap-2 bg-gray-200 text-gray-700 font-semibold py-2 px-4 rounded-lg"><Icon name="edit"/> Editar</button>) : (<button onClick={handleSave} className="flex items-center gap-2 bg-green-500 text-white font-semibold py-2 px-4 rounded-lg"><Icon name="save"/> Guardar</button>)}<button onClick={onLogout} className="flex items-center gap-1 bg-red-100 text-red-700 font-semibold py-2 px-3 rounded-lg"><Icon name="logout" style={{fontSize: '1.25rem'}}/></button></div></div><div className="flex flex-col items-center mb-8"><input type="file" ref={fileInputRef} onChange={handleAvatarChange} accept="image/*" className="hidden"/><div className="relative"><div className="w-32 h-32 rounded-full bg-gray-200 flex items-center justify-center text-5xl font-bold text-gray-500 overflow-hidden shadow-md">{avatarPreview ? <img src={avatarPreview} alt="Avatar" className="w-full h-full object-cover"/> : getInitials(profile.name) }</div>{isEditing && (<button onClick={() => fileInputRef.current.click()} className="absolute bottom-0 right-0 bg-green-500 text-white p-2 rounded-full shadow-md"><Icon name="photo_camera"/></button>)}</div><h3 className="text-2xl font-bold mt-4">{isEditing ? <input type="text" value={profile.name} onChange={e => setProfile({...profile, name: e.target.value})} className="p-1 border rounded-md text-center"/> : profile.name}</h3><p className="text-gray-500">{profile.email}</p></div><div className="grid grid-cols-1 md:grid-cols-2 gap-4"><InfoCard icon="scale" label="Peso" value={`${profile.weight} kg`} isEditing={isEditing}><input type="number" value={profile.weight} onChange={e => setProfile({...profile, weight: parseInt(e.target.value)})} className="w-full p-2 border rounded-md text-lg font-bold"/></InfoCard><InfoCard icon="height" label="Altura" value={`${profile.height} cm`} isEditing={isEditing}><input type="number" value={profile.height} onChange={e => setProfile({...profile, height: parseInt(e.target.value)})} className="w-full p-2 border rounded-md text-lg font-bold"/></InfoCard><InfoCard icon="cake" label="Edad" value={`${calculateAge(profile.dob)} años`} isEditing={isEditing}><p className="text-xl font-bold text-gray-800">{`${calculateAge(profile.dob)} años`}</p></InfoCard><InfoCard icon="transgender" label="Género" value={profile.gender} isEditing={isEditing}><select value={profile.gender} onChange={e => setProfile({...profile, gender: e.target.value})} className="w-full p-2 border rounded-md text-lg font-bold bg-white">{GENDERS.map(g => <option key={g} value={g}>{g}</option>)}</select></InfoCard><InfoCard icon="flag" label="Objetivo" value={profile.goal} isEditing={isEditing}><select value={profile.goal} onChange={e => setProfile({...profile, goal: e.target.value})} className="w-full p-2 border rounded-md text-lg font-bold bg-white">{GOALS.map(g => <option key={g} value={g}>{g}</option>)}</select></InfoCard><InfoCard icon="directions_run" label="Nivel de Actividad" value={ACTIVITY_LEVELS.find(l => l.key === profile.activityLevel)?.name || 'Moderado'} isEditing={isEditing}><select value={profile.activityLevel} onChange={e => setProfile({...profile, activityLevel: e.target.value})} className="w-full p-2 border rounded-md text-lg font-bold bg-white">{ACTIVITY_LEVELS.map(l => <option key={l.key} value={l.key}>{l.name}</option>)}</select></InfoCard><InfoCard icon="restaurant_menu" label="Dieta" value={profile.diet} isEditing={isEditing}><select value={profile.diet} onChange={e => setProfile({...profile, diet: e.target.value})} className="w-full p-2 border rounded-md text-lg font-bold bg-white">{DIETS.map(d => <option key={d} value={d}>{d}</option>)}</select></InfoCard><div className="bg-gray-50 p-4 rounded-xl border md:col-span-2"><div className="flex items-center text-gray-500 mb-2"><Icon name="allergy" style={{fontSize: '1.25rem'}}/><span className="ml-2 text-sm font-semibold">Alergias</span></div>{isEditing ? (<><div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-2">{[...new Set([...COMMON_ALLERGIES, ...profile.allergies])].map(allergy => (<label key={allergy} className={`flex items-center gap-2 p-2 border-2 rounded-lg cursor-pointer ${profile.allergies.includes(allergy) ? 'bg-green-100 border-green-400' : 'bg-white'}`}><input type="checkbox" checked={profile.allergies.includes(allergy)} onChange={() => handleMultiSelectChange('allergies', allergy)} className="form-checkbox h-5 w-5 text-green-600"/>{allergy}</label>))}</div><input type="text" placeholder="Otra..." value={profile.otherAllergy || ''} onChange={e => handleOtherInputChange('allergies', 'otherAllergy', e.target.value)} className="w-full p-2 border rounded-md text-sm mt-2" /></>) : <p className="text-lg font-bold text-gray-800">{isSensitiveDataVisible ? profile.allergies.join(', ') : '•••••'}</p>}</div><div className="bg-gray-50 p-4 rounded-xl border md:col-span-2"><div className="flex items-center text-gray-500 mb-2"><Icon name="ecg_heart" style={{fontSize: '1.25rem'}}/><span className="ml-2 text-sm font-semibold">Condiciones</span></div>{isEditing ? (<><div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-2">{[...new Set([...COMMON_CONDITIONS, ...profile.conditions])].map(condition => (<label key={condition} className={`flex items-center gap-2 p-2 border-2 rounded-lg cursor-pointer ${profile.conditions.includes(condition) ? 'bg-green-100 border-green-400' : 'bg-white'}`}><input type="checkbox" checked={profile.conditions.includes(condition)} onChange={() => handleMultiSelectChange('conditions', condition)} className="form-checkbox h-5 w-5 text-green-600"/>{condition}</label>))}</div><input type="text" placeholder="Otra..." value={profile.otherCondition || ''} onChange={e => handleOtherInputChange('conditions', 'otherCondition', e.target.value)} className="w-full p-2 border rounded-md text-sm mt-2" /></>) : <p className="text-lg font-bold text-gray-800">{isSensitiveDataVisible ? profile.conditions.join(', ') : '•••••'}</p>}</div></div></div>); };
+        const MenuPlannerComponent = ({ onGenerateMenu, isGeneratingMenu, savedMenus, onSelectMenu, onGenerateRecipe, isGeneratingRecipe, savedRecipes, onSelectRecipe, onDeleteMenu, onDeleteRecipe }) => { const [ingredients, setIngredients] = useState(''); return (<div className="bg-white p-6 rounded-2xl shadow-lg border animate-fade-in"><h2 className="text-2xl font-bold text-gray-800 mb-4 text-center">Planificador de Comidas</h2><div className="mb-8 p-4 bg-gray-50 rounded-lg"><h3 className="font-bold text-lg mb-2">Generar Menú del Día</h3><textarea value={ingredients} onChange={(e) => setIngredients(e.target.value)} className="w-full p-2 border rounded-md" placeholder="Ingredientes que tienes (opcional)"></textarea><button onClick={() => onGenerateMenu(ingredients)} disabled={isGeneratingMenu} className="w-full mt-2 flex items-center justify-center gap-2 bg-blue-500 text-white font-bold py-3 px-4 rounded-lg hover:bg-blue-600 disabled:bg-blue-300">{isGeneratingMenu ? 'Generando...' : 'Crear Menú'}</button></div><div className="mb-8 p-4 bg-gray-50 rounded-lg"><h3 className="font-bold text-lg mb-2">Generar Receta Única</h3><div className="grid grid-cols-3 gap-2"><button onClick={() => onGenerateRecipe('Desayuno')} disabled={isGeneratingRecipe} className="p-2 bg-yellow-500 text-white font-semibold rounded-lg disabled:bg-yellow-300">Desayuno</button><button onClick={() => onGenerateRecipe('Almuerzo')} disabled={isGeneratingRecipe} className="p-2 bg-orange-500 text-white font-semibold rounded-lg disabled:bg-orange-300">Almuerzo</button><button onClick={() => onGenerateRecipe('Cena')} disabled={isGeneratingRecipe} className="p-2 bg-indigo-500 text-white font-semibold rounded-lg disabled:bg-indigo-300">Cena</button></div></div><div className="grid grid-cols-1 md:grid-cols-2 gap-6"><div><h3 className="font-bold text-lg mb-2">Menús Guardados</h3><div className="space-y-2 max-h-48 overflow-y-auto pr-2">{savedMenus.length > 0 ? savedMenus.map((menu) => ( <div key={menu.id} className="flex items-center justify-between p-3 bg-white border rounded-lg cursor-pointer hover:shadow-md" onClick={() => onSelectMenu(menu.data)}><span className="truncate pr-2">{menu.data.title}</span><button onClick={(e) => { e.stopPropagation(); onDeleteMenu(menu.id); }} className="text-gray-400 hover:text-red-500 p-1 flex-shrink-0"><Icon name="delete" /></button></div>)) : <p className="text-sm text-gray-500">No hay menús.</p>}</div></div><div><h3 className="font-bold text-lg mb-2">Recetas Guardadas</h3><div className="space-y-2 max-h-48 overflow-y-auto pr-2">{savedRecipes.length > 0 ? savedRecipes.map((recipe) => (<div key={recipe.id} className="flex items-center justify-between p-3 bg-white border rounded-lg cursor-pointer hover:shadow-md" onClick={() => onSelectRecipe(recipe.data)}><span className="truncate pr-2">{recipe.data.title}</span><button onClick={(e) => { e.stopPropagation(); onDeleteRecipe(recipe.id); }} className="text-gray-400 hover:text-red-500 p-1 flex-shrink-0"><Icon name="delete" /></button></div>)) : <p className="text-sm text-gray-500">No hay recetas.</p>}</div></div></div></div>); };
+        const WeekNavigator = ({ selectedDate, onDateSelect, history }) => { const [week, setWeek] = useState([]); const dayLabels = ['D', 'L', 'M', 'M', 'J', 'V', 'S']; const activityDays = useMemo(() => { const days = new Set(); if (history) { history.forEach(item => { const date = item.createdAt?.toDate ? item.createdAt.toDate() : new Date(item.createdAt); days.add(`${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`); }); } return days; }, [history]); useEffect(() => { const start = new Date(selectedDate); const day = start.getDay(); const diff = day === 0 ? 6 : day - 1; start.setDate(start.getDate() - diff); const weekDays = []; for (let i = 0; i < 7; i++) { const date = new Date(start); date.setDate(date.getDate() + i); weekDays.push(date); } setWeek(weekDays); }, [selectedDate]); const today = new Date(); return (<div className="flex justify-around items-center p-2 bg-gray-100 rounded-xl mb-4">{week.map((date, index) => { const isSelected = isSameDay(date, selectedDate); const isToday = isSameDay(date, today); const dayKey = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`; const hasActivity = activityDays.has(dayKey); let circleClass = "w-12 h-10 flex flex-col justify-center items-center rounded-lg cursor-pointer transition-colors duration-200 relative"; if (isSelected) { circleClass += " bg-green-500 text-white font-bold shadow-md"; } else if (isToday) { circleClass += " bg-gray-300 font-bold"; } else { circleClass += " hover:bg-gray-200"; } return (<div key={index} className={circleClass} onClick={() => onDateSelect(date)}><span className="text-xs">{dayLabels[date.getDay()]}</span><span className="text-sm">{date.getDate()}</span>{hasActivity && ( <div className="absolute -bottom-1 w-1.5 h-1.5 bg-green-600 rounded-full"></div>)}</div>); })}</div>); };
+        const DailyProgress = ({ consumption, goals }) => { const CalorieBar = ({ value, goal }) => { const percentage = goal > 0 ? Math.min((value / goal) * 100, 100) : 0; const overGoal = value > goal; return (<div className="bg-white p-4 rounded-xl border-2 border-gray-100 shadow-sm mb-6"><div className="flex items-center justify-between mb-3"><div className="flex items-center gap-3"><div className="p-2 bg-green-100 rounded-lg"><Icon name="local_fire_department" className="text-green-600" style={{fontSize: '1.5rem'}} /></div><div><h3 className="text-lg font-bold text-gray-800">Calorías</h3><p className="text-sm text-gray-500">Meta diaria</p></div></div><div className="text-right"><p className="text-2xl font-bold text-gray-800">{Math.round(value)}</p><p className="text-sm text-gray-500">de {goal} kcal</p></div></div><div className="relative"><div className="w-full h-4 bg-gray-200 rounded-full overflow-hidden"><div className={`h-full ${overGoal ? 'bg-red-500' : 'bg-green-500'} rounded-full transition-all duration-700`} style={{ width: `${percentage}%` }}></div></div></div></div>); }; const MacroDonut = ({ value, goal, color, icon, name, size = 100 }) => { const percentage = goal > 0 ? Math.min((value / goal) * 100, 100) : 0; const overGoal = value > goal; const radius = (size - 35) / 2; const circumference = 2 * Math.PI * radius; const strokeDashoffset = circumference - (percentage / 100) * circumference; const colors = { blue: {bg: 'bg-blue-50', text: 'text-blue-700', stroke: '#3b82f6'}, amber: {bg: 'bg-amber-50', text: 'text-amber-700', stroke: '#f59e0b'}, purple: {bg: 'bg-purple-50', text: 'text-purple-700', stroke: '#8b5cf6'} }[color]; return (<div className="bg-white p-4 rounded-xl border-2 border-gray-100 shadow-sm"><div className="flex flex-col items-center"><div className="relative mb-3"><svg width={size} height={size} className="transform -rotate-90"><circle cx={size / 2} cy={size / 2} r={radius} stroke="#f3f4f6" strokeWidth="20" fill="none" /><circle cx={size / 2} cy={size / 2} r={radius} stroke={overGoal ? '#ef4444' : colors.stroke} strokeWidth="20" fill="none" strokeDasharray={circumference} strokeDashoffset={strokeDashoffset} strokeLinecap="round" className="transition-all duration-700"/></svg><div className={`absolute inset-0 flex items-center justify-center ${colors.bg} rounded-full m-5 shadow-inner`}><Icon name={icon} className={colors.text} style={{fontSize: '1.5rem'}} /></div></div><div className="text-center"><h4 className="text-sm font-bold">{name}</h4><p className="text-xs text-gray-500"><span className="font-bold">{Math.round(value)}g</span> / {goal}g</p></div></div></div>); }; return (<div className="pt-4"><CalorieBar value={consumption.calories} goal={goals.calories} /><div className="grid grid-cols-3 gap-3"><MacroDonut value={consumption.protein} goal={goals.protein} color="blue" icon="lunch_dining" name="Proteínas" /><MacroDonut value={consumption.carbs} goal={goals.carbs} color="amber" icon="grain" name="Carbs" /><MacroDonut value={consumption.fat} goal={goals.fat} color="purple" icon="oil_barrel" name="Grasas" /></div></div>); };
+        const RadialMenu = ({ onMethodSelect }) => {
+            const [isOpen, setIsOpen] = useState(false);
+            const [hoveredIcon, setHoveredIcon] = useState(null);
+            const menuItems = [ { id: 'photo', icon: 'photo_camera' }, { id: 'text', icon: 'edit_note' }, { id: 'voice', icon: 'mic' }, { id: 'barcode', icon: 'barcode' }, ]; 
+                useEffect(() => {
+        const handleMove = (e) => {
+            const touch = e.touches ? e.touches[0] : e;
+            const element = document.elementFromPoint(touch.clientX, touch.clientY);
+            const item = menuItems.find(item => document.getElementById(`radial-item-${item.id}`)?.contains(element));
+                setHoveredIcon(item ? item.id : null);
+                };
+        const handleEnd = () => {
+                if (hoveredIcon) onMethodSelect(hoveredIcon);
+                setIsOpen(false);};
+                if (isOpen) {
+                    window.addEventListener('mousemove', handleMove);
+                    window.addEventListener('touchmove', handleMove);
+                    window.addEventListener('mouseup', handleEnd);
+                    window.addEventListener('touchend', handleEnd); }
+                return () => {
+                    window.removeEventListener('mousemove', handleMove);
+                    window.removeEventListener('touchmove', handleMove);
+                    window.removeEventListener('mouseup', handleEnd);
+                    window.removeEventListener('touchend', handleEnd);
+                };
+            }, [isOpen, hoveredIcon, onMethodSelect]);
+
+            useEffect(() => {
+                if (!isOpen) setHoveredIcon(null);
+            }, [isOpen]);
+
+            // --- FUNCIÓN PARA MANEJAR LA APERTURA DEL MENÚ CON VIBRACIÓN ---
+            const handleOpenMenu = (e) => {
+                e.preventDefault();
+                // Comprueba si el navegador soporta la vibración
+                if (navigator.vibrate) {
+                    // Vibra por 50 milisegundos (un toque corto y sutil)
+                    navigator.vibrate(50);
+                }
+                setIsOpen(true);
+            };
+
+            return (
+                <div className="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 flex justify-center items-center">
+                    <div className="relative">
+                        {menuItems.map((item, index) => {
+                            const angleDeg = -150 + (index * (120 / (menuItems.length - 1)));
+                            const angleRad = angleDeg * (Math.PI / 180);
+                            const radius = 85;
+                            const x = radius * Math.cos(angleRad);
+                            const y = radius * Math.sin(angleRad);
+                            const isHovered = hoveredIcon === item.id;
+                            return (
+                                <div key={item.id} id={`radial-item-${item.id}`} className={`absolute bottom-0 w-14 h-14 bg-white rounded-full shadow-lg flex items-center justify-center cursor-pointer ${isHovered ? 'bg-green-200' : ''}`} style={{ transition: 'all 0.2s', transform: isOpen ? `translate(${x}px, ${y}px) scale(${isHovered ? 1.3 : 1})` : 'translate(0, 0) scale(0.5)', opacity: isOpen ? 1 : 0, }}>
+                                    <Icon name={item.icon} className="text-gray-700" style={{ fontSize: '1.75rem' }} />
+                                </div>
+                            );
+                        })}
+                        {/* --- Se usan onMouseDown y onTouchStart para llamar a la nueva función --- */}
+                        <button 
+                            onMouseDown={handleOpenMenu}
+                            onTouchStart={handleOpenMenu}
+                            className={`w-16 h-16 bg-green-500 rounded-full flex items-center justify-center text-white shadow-lg transform transition-transform z-10 ${isOpen ? 'scale-90' : 'hover:scale-110'} no-select`}
+                        >
+                            <Icon name={isOpen ? 'close' : 'add'} style={{ fontSize: '2.5rem' }} />
+                        </button>
+                    </div>
+                </div>
+            );
+        };
+        const ProgressComponent = ({ history, goals, profile }) => {
+            const donutChartRef = useRef(null);
+            const barChartRef = useRef(null);
+
+            const { streak, badges, avgCalories, loggedDaysThisWeek, weekActivity, macrosAvg, weeklyChartData } = useMemo(() => {
+                const historyWithDates = history.map(item => ({...item, createdAtDate: item.createdAt?.toDate ? item.createdAt.toDate() : new Date(item.createdAt) }));
+
+                const uniqueLogDays = [...new Set(historyWithDates.map(item => item.createdAtDate.toDateString()))]
+                    .map(dateStr => new Date(dateStr))
+                    .sort((a, b) => a - b);
+                
+                let currentStreak = 0;
+                if (uniqueLogDays.length > 0) {
+                    const today = new Date();
+                    const yesterday = new Date(); yesterday.setDate(today.getDate() - 1);
+                    const lastLogDate = uniqueLogDays[uniqueLogDays.length - 1];
+                    if (isSameDay(lastLogDate, today) || isSameDay(lastLogDate, yesterday)) {
+                        currentStreak = 1;
+                        for (let i = uniqueLogDays.length - 2; i >= 0; i--) {
+                            const dayBefore = new Date(uniqueLogDays[i+1]);
+                            dayBefore.setDate(dayBefore.getDate() - 1);
+                            if (isSameDay(uniqueLogDays[i], dayBefore)) {
+                                currentStreak++;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                const badgeData = [ { name: 'Principiante', days: 3, icon: 'looks_3', color: 'bg-green-100 text-green-700' }, { name: 'Constante', days: 7, icon: 'calendar_month', color: 'bg-blue-100 text-blue-700' }, { name: 'Dedicado/a', days: 14, icon: 'checklist', color: 'bg-yellow-100 text-yellow-700' }, { name: 'Comprometido/a', days: 30, icon: 'workspace_premium', color: 'bg-purple-100 text-purple-700' }, { name: 'Leyenda', days: 365, icon: 'military_tech', color: 'bg-red-100 text-red-700' }, ];
+                const earnedBadges = badgeData.filter(b => currentStreak >= b.days);
+
+                const totalCalories = history.reduce((sum, item) => sum + (item.analysis?.calorias_totales || 0), 0);
+                const avgCalories = uniqueLogDays.length > 0 ? Math.round(totalCalories / uniqueLogDays.length) : 0;
+                
+                const today = new Date();
+                const startOfWeek = new Date(today);
+                startOfWeek.setDate(today.getDate() - today.getDay() + (today.getDay() === 0 ? -6 : 1)); 
+                startOfWeek.setHours(0, 0, 0, 0);
+
+                const daysThisWeek = new Set();
+                historyWithDates.forEach(item => { if (item.createdAtDate >= startOfWeek) { daysThisWeek.add(item.createdAtDate.toDateString()); } });
+
+                const dayLabels = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+                const weekActivity = dayLabels.map((label, i) => { const day = new Date(startOfWeek); day.setDate(startOfWeek.getDate() + i); return daysThisWeek.has(day.toDateString()); });
+
+                const totalProtein = history.reduce((sum, item) => sum + (item.analysis?.macros.proteinas || 0), 0);
+                const totalCarbs = history.reduce((sum, item) => sum + (item.analysis?.macros.carbohidratos || 0), 0);
+                const totalFat = history.reduce((sum, item) => sum + (item.analysis?.macros.grasas || 0), 0);
+                const totalMacros = totalProtein + totalCarbs + totalFat;
+
+                const macrosAvg = { protein: totalMacros > 0 ? Math.round((totalProtein / totalMacros) * 100) : 0, carbs: totalMacros > 0 ? Math.round((totalCarbs / totalMacros) * 100) : 0, fat: totalMacros > 0 ? Math.round((totalFat / totalMacros) * 100) : 0, };
+
+                const weeklyChartData = dayLabels.map((_, i) => { const day = new Date(startOfWeek); day.setDate(startOfWeek.getDate() + i); const dayMeals = historyWithDates.filter(item => isSameDay(item.createdAtDate, day)); return { calories: dayMeals.reduce((sum, m) => sum + m.analysis.calorias_totales, 0), protein: dayMeals.reduce((sum, m) => sum + m.analysis.macros.proteinas, 0), carbs: dayMeals.reduce((sum, m) => sum + m.analysis.macros.carbohidratos, 0), fat: dayMeals.reduce((sum, m) => sum + m.analysis.macros.grasas, 0), }; });
+                
+                return { streak: currentStreak, badges: earnedBadges, avgCalories, loggedDaysThisWeek: daysThisWeek.size, weekActivity, macrosAvg, weeklyChartData };
+            }, [history]);
+            
+            useEffect(() => {
+                const donutCtx = donutChartRef.current?.getContext('2d');
+                let donutChart;
+                if (donutCtx) { donutChart = new Chart(donutCtx, { type: 'doughnut', data: { labels: ['Proteínas', 'Carbohidratos', 'Grasas'], datasets: [{ data: [macrosAvg.protein, macrosAvg.carbs, macrosAvg.fat], backgroundColor: ['#3b82f6', '#f59e0b', '#8b5cf6'], borderColor: '#ffffff', borderWidth: 4, }] }, options: { responsive: true, maintainAspectRatio: false, cutout: '70%', plugins: { legend: { display: false } } } }); }
+                const barCtx = barChartRef.current?.getContext('2d');
+                let barChart;
+                if(barCtx) { barChart = new Chart(barCtx, { type: 'bar', data: { labels: ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'], datasets: [ { label: 'Calorías', data: weeklyChartData.map(d => d.calories), backgroundColor: '#10b981', yAxisID: 'y' }, { label: 'Proteínas', data: weeklyChartData.map(d => d.protein), backgroundColor: '#3b82f6', yAxisID: 'y1', hidden: true }, { label: 'Carbs', data: weeklyChartData.map(d => d.carbs), backgroundColor: '#f59e0b', yAxisID: 'y1', hidden: true }, { label: 'Grasas', data: weeklyChartData.map(d => d.fat), backgroundColor: '#8b5cf6', yAxisID: 'y1', hidden: true }, ] }, options: { responsive: true, plugins: { legend: { position: 'top' }}, scales: { y: { type: 'linear', display: true, position: 'left', title: { display: true, text: 'Kcal' } }, y1: { type: 'linear', display: true, position: 'right', title: { display: true, text: 'Gramos (g)' }, grid: { drawOnChartArea: false } } } } }); }
+                return () => { if (donutChart) donutChart.destroy(); if (barChart) barChart.destroy(); };
+            }, [macrosAvg, weeklyChartData]);
+
+            const percentage = goals.calories > 0 ? Math.min((avgCalories / goals.calories) * 100, 100) : 0;
+            const overGoal = avgCalories > goals.calories;
+
+            return (
+                <div className="bg-white p-6 rounded-2xl shadow-lg border border-gray-200 animate-fade-in space-y-8">
+                    <h2 className="text-2xl font-bold text-gray-800 text-center">Mi Progreso</h2>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div className="bg-gray-50 p-4 rounded-xl border flex items-center gap-4"><Icon name="local_fire_department" className="text-orange-500" style={{fontSize: '3rem'}} /><div><p className="text-4xl font-bold">{streak}</p><p className="text-gray-500">Días de racha</p></div></div>
+                        <div className="bg-gray-50 p-4 rounded-xl border"><p className="text-gray-500 text-sm mb-1">Promedio diario</p><p className="text-2xl font-bold">{avgCalories} <span className="text-lg">de {goals.calories} kcal</span></p><div className="w-full h-2.5 bg-gray-200 rounded-full mt-2"><div className={`h-2.5 rounded-full ${overGoal ? 'bg-red-500' : 'bg-green-500'}`} style={{width: `${percentage}%`}}></div></div></div>
+                    </div>
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                        <div className="bg-gray-50 p-4 rounded-xl border"><h3 className="font-bold text-center mb-2">Distribución de Macros</h3><div className="relative h-42"><canvas ref={donutChartRef}></canvas></div><div className="flex justify-around mt-2 text-xs"><p><span className="font-bold text-blue-600">{macrosAvg.protein}%</span> Prot.</p><p><span className="font-bold text-amber-600">{macrosAvg.carbs}%</span> Carbs.</p><p><span className="font-bold text-purple-600">{macrosAvg.fat}%</span> Grasas</p></div></div>
+                        <div className="bg-gray-50 p-4 rounded-xl border"><h3 className="font-bold text-center mb-2">Actividad Semanal</h3><p className="text-center text-gray-600 font-semibold mb-3">{loggedDaysThisWeek}/7 días registrados</p><div className="flex justify-center gap-2">{weekActivity.map((active, i) => ( <div key={i} className={`w-8 h-8 rounded-full flex items-center justify-center font-bold ${active ? 'bg-green-500 text-white' : 'bg-gray-200 text-gray-500'}`}>{['L','M','M','J','V','S','D'][i]}</div>))}</div></div>
+                    </div>
+                    <div className="bg-gray-50 p-4 rounded-xl border"><h3 className="font-bold text-center mb-2">Seguimiento de Nutrientes (Semana)</h3><div className="h-48"><canvas ref={barChartRef}></canvas></div></div>
+                    <div><h3 className="text-xl font-bold text-gray-800 text-center mb-4">Mis Medallas</h3>{badges.length > 0 ? ( <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">{badges.map(badge => ( <div key={badge.name} className={`p-4 rounded-lg flex flex-col items-center justify-center text-center ${badge.color}`}><Icon name={badge.icon} style={{fontSize: '2.5rem'}}/><p className="font-bold mt-2 text-sm">{badge.name}</p><p className="text-xs">{badge.days} días</p></div>))}</div>) : ( <p className="text-center text-gray-500">¡Sigue registrando para ganar medallas!</p> )}</div>
+                </div>
+            );
+        };
+
+        // --- [MODIFICADO] Componente Principal de la App con Lógica de Firestore ---
+const MainApp = ({ user, initialProfile, onProfileUpdate, onLogout }) => {
+    const [isListening, setIsListening] = useState(false);
+    const recognitionRef = useRef(null);
+    const [analysisMethod, setAnalysisMethod] = useState('photo');
+    const [textInput, setTextInput] = useState('');
+    const [barcode, setBarcode] = useState('');
+    const [isScanning, setIsScanning] = useState(false);
+    const [image, setImage] = useState(null);
+    const [imageBase64, setImageBase64] = useState(null);
+    const [imageForHistory, setImageForHistory] = useState(null);
+    const [analysis, setAnalysis] = useState(null);
+    const [isLoading, setIsLoading] = useState(false);
+    const [isAnalyzing, setIsAnalyzing] = useState(false);
+    const [error, setError] = useState('');
+    const fileInputRef = useRef(null);
+    const audioRef = useRef(new Audio('sounds/notification.mp3'));
+    const [isEditing, setIsEditing] = useState(false);
+    const [editedAnalysis, setEditedAnalysis] = useState(null);
+    const [mealName, setMealName] = useState('');
+    const [selectedMeal, setSelectedMeal] = useState(null);
+    const [modalContent, setModalContent] = useState(null);
+    const [currentView, setView] = useState('main');
+    const [isGeneratingMenu, setIsGeneratingMenu] = useState(false);
+    const [isGeneratingRecipe, setIsGeneratingRecipe] = useState(false);
+    const [editingHistoryId, setEditingHistoryId] = useState(null);
+    const [history, setHistory] = useState([]);
+    const [savedMenus, setSavedMenus] = useState([]);
+    const [savedRecipes, setSavedRecipes] = useState([]);
+    const [selectedDate, setSelectedDate] = useState(new Date());
+
+    const dailyGoals = useMemo(() => calculateDailyGoals(initialProfile), [initialProfile]);
+    const methodDisplayNames = {photo: 'Foto', text: 'Texto', voice: 'Voz', barcode: 'Código'};
+    const scannerRef = useRef(null);
+    const scannerContainerId = "barcode-scanner";
+
+    // --- Hooks y Lógica (sin cambios) ---
+    useEffect(() => {
+        if (!user?.uid) return;
+        const userRef = db.collection('users').doc(user.uid);
+        const unsubHistory = userRef.collection('history').orderBy('createdAt', 'desc').onSnapshot(snap => {
+            setHistory(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+        });
+        const unsubMenus = userRef.collection('savedMenus').orderBy('createdAt', 'desc').onSnapshot(snap => {
+            setSavedMenus(snap.docs.map(doc => ({ id: doc.id, data: doc.data() })));
+        });
+        const unsubRecipes = userRef.collection('savedRecipes').orderBy('createdAt', 'desc').onSnapshot(snap => {
+            setSavedRecipes(snap.docs.map(doc => ({ id: doc.id, data: doc.data() })));
+        });
+        return () => {
+            unsubHistory();
+            unsubMenus();
+            unsubRecipes();
+        };
+    }, [user.uid]);
+
+    // ... (el resto de tus useEffect y funciones auxiliares se mantienen igual)
+    useEffect(() => {
+        if (analysisMethod === 'barcode' && !scannerRef.current) { scannerRef.current = new Html5Qrcode(scannerContainerId); }
+        if (analysisMethod === 'barcode' && isScanning) { startScan(); } 
+        else if (scannerRef.current && scannerRef.current.isScanning) { stopScan(); }
+        return () => { if (scannerRef.current && scannerRef.current.isScanning) stopScan(); };
+    }, [analysisMethod, isScanning]);
+
+    useEffect(() => { return () => { if (recognitionRef.current) recognitionRef.current.stop(); }; }, []);
+    
+    const handleToggleListening = () => {
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRecognition) { setError("Tu navegador no soporta reconocimiento de voz."); return; }
+        if (isListening) { recognitionRef.current.stop(); setIsListening(false); } 
+        else { const r = new SpeechRecognition(); r.continuous = true; r.interimResults = true; r.lang = 'es-CL'; r.onstart = () => setIsListening(true); r.onend = () => setIsListening(false); r.onresult = (e) => { let final = ''; for (let i = e.resultIndex; i < e.results.length; ++i) { if (e.results[i].isFinal) final += e.results[i][0].transcript; } setTextInput(final); }; r.onerror = (e) => { setError("Error en reconocimiento de voz."); setIsListening(false); }; r.start(); recognitionRef.current = r; }
+    };
+    const startScan = () => { const config = { fps: 10, qrbox: { width: 250, height: 250 }, formatsToScan: [Html5QrcodeSupportedFormats.EAN_13] }; scannerRef.current.start({ facingMode: "environment" }, config, handleBarcodeSuccess, () => {}).catch(err => console.error("Error scanner:", err)); };
+    const stopScan = () => { if (scannerRef.current?.isScanning) scannerRef.current.stop().then(() => setIsScanning(false)).catch(err => console.error("Error stop scan:", err)); };
+    const handleBarcodeSuccess = (decodedText) => { setBarcode(decodedText); stopScan(); };
+    
+    const { filteredHistory, dailySummary } = useMemo(() => { 
+        const start = new Date(selectedDate); start.setHours(0,0,0,0); 
+        const end = new Date(selectedDate); end.setHours(23,59,59,999);
+        const filtered = history.filter(m => { 
+            const d = m.createdAt?.toDate ? m.createdAt.toDate() : new Date(m.createdAt);
+            return d >= start && d <= end; 
+        }); 
+        const summary = { calories: filtered.reduce((s, m) => s + (m.analysis?.calorias_totales || 0), 0), protein: filtered.reduce((s, m) => s + (m.analysis?.macros?.proteinas || 0), 0), carbs: filtered.reduce((s, m) => s + (m.analysis?.macros?.carbohidratos || 0), 0), fat: filtered.reduce((s, m) => s + (m.analysis?.macros?.grasas || 0), 0), }; 
+        return { filteredHistory: filtered, dailySummary: summary }; 
+    }, [history, selectedDate]);
+    
+    useEffect(() => { if (analysis) audioRef.current.play().catch(e => {}); }, [analysis]);
+    
+    const resizeImage = (base64, maxW = 800, maxH = 800, quality = 0.8) => { return new Promise((resolve) => { const img = new Image(); img.src = base64; img.onload = () => { const canvas = document.createElement('canvas'); let { width, height } = img; if (width > height) { if (width > maxW) { height *= maxW / width; width = maxW; } } else { if (height > maxH) { width *= maxH / height; height = maxH; } } canvas.width = width; canvas.height = height; const ctx = canvas.getContext('2d'); ctx.drawImage(img, 0, 0, width, height); resolve(canvas.toDataURL('image/jpeg', quality)); }; }); };
+    const createPlaceholderImage = (text, method) => { const canvas = document.createElement('canvas'); canvas.width = 400; canvas.height = 400; const ctx = canvas.getContext('2d'); const gradient = ctx.createLinearGradient(0, 0, 400, 400); gradient.addColorStop(0, '#a7f3d0'); gradient.addColorStop(1, '#3b82f6'); ctx.fillStyle = gradient; ctx.fillRect(0, 0, 400, 400); ctx.fillStyle = 'rgba(0, 0, 0, 0.4)'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = 'bold 32px Inter, sans-serif'; ctx.fillText(text, 200, 180); ctx.font = '24px Inter, sans-serif'; ctx.fillText(`Por ${method}`, 200, 220); return canvas.toDataURL('image/jpeg', 0.8); };
+    
+    // CORRECCIÓN AQUÍ 1: Se han añadido saltos de línea y ";"
+    function limpiarInputMacros(textoInput) {
+        if (typeof textoInput === 'number') return textoInput;
+        if (typeof textoInput !== 'string') return null;
+        const textoLimpio = textoInput.replace(/[^0-9.]/g, '');
+        if (textoLimpio === '') return null;
+        const valorNumerico = parseFloat(textoLimpio);
+        return !isNaN(valorNumerico) ? valorNumerico : null;
+    }
+
+    const handleImageChange = async (e) => {
+        const file = e.target.files[0];
+        if (file) {
+            setIsLoading(true);
+            setImage(URL.createObjectURL(file));
+            const reader = new FileReader();
+            reader.readAsDataURL(file);
+            reader.onload = async () => {
+                const resized = await resizeImage(reader.result, 800, 800, 0.6);
+                setImageForHistory(resized);
+                setImageBase64(resized.split(',')[1]);
+                setIsLoading(false);
+                setAnalysis(null);
+                setError('');
+            };
+        }
+    };
+
+    const callGeminiAPI = async (payload) => { const apiUrl = "https://apikeygoogle.hector-agustin20.workers.dev"; try { const response = await fetch(apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }); if (!response.ok) throw new Error(`API Error: ${response.statusText}`); const result = await response.json(); if (result.candidates?.[0]?.content?.parts?.[0]) { const jsonStr = result.candidates[0].content.parts[0].text.replace(/^```json\s*/, '').replace(/```$/, ''); return JSON.parse(jsonStr); } else { throw new Error("API response format error."); } } catch (error) { throw error; } };
+    
+    const handleAnalyze = async () => {
+    setIsAnalyzing(true);
+    setError('');
+    let prompt, payload;
+
+    try {
+        switch (analysisMethod) {
+            case 'photo':
+                if (!imageBase64) {
+                    setError('Selecciona una imagen.');
+                    setIsAnalyzing(false);
+                    return;
+                }
+                // CAMBIO 1: Prompt reforzado (ya lo tenías bien)
+                prompt = `Analiza esta comida como nutricionista experto en longevidad. Genera un nombre corto y común en Chile. Responde SOLO con un JSON con: "nombre_sugerido", "calorias_totales" (como valor numérico), "macros" (un objeto con proteinas, carbohidratos, grasas, todos como valores numéricos sin texto ni unidades), "ingredientes_detectados", "confianza_estimacion" ("Alta", "Media", "Baja"), y "consejo_saludable". Perfil: ${JSON.stringify(initialProfile)}`;
+                payload = { contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: imageBase64 } }] }] };
+                break;
+            
+            case 'text':
+            case 'voice':
+                if (!textInput.trim()) {
+                    setError('Describe tu comida.');
+                    setIsAnalyzing(false);
+                    return;
+                }
+                // CAMBIO 2: Prompt para texto/voz también reforzado
+                prompt = `Analiza esta comida: "${textInput}". Como nutricionista experto en longevidad, genera un nombre corto. Responde SOLO con un JSON con: "nombre_sugerido", "calorias_totales" (como valor numérico), "macros" (un objeto con proteinas, carbohidratos, grasas, todos como valores numéricos sin texto ni unidades), "ingredientes_detectados", "confianza_estimacion", y "consejo_saludable". Perfil: ${JSON.stringify(initialProfile)}`;
+                payload = { contents: [{ parts: [{ text: prompt }] }] };
+                break;
+
+            case 'barcode':
+                if (!barcode.trim()) {
+                    setError('Escanea un código.');
+                    setIsAnalyzing(false);
+                    return;
+                }
+                 // CAMBIO 3: Prompt para código de barras también reforzado
+                prompt = `Producto con código de barras: "${barcode}". Como nutricionista, da una estimación nutricional genérica. Responde SOLO con un JSON con: "nombre_sugerido", "calorias_totales" (como valor numérico), "macros" (un objeto con proteinas, carbohidratos, grasas, todos como valores numéricos sin texto ni unidades), "ingredientes_detectados" (genérico), "confianza_estimacion" ("Baja"), y "consejo_saludable". Perfil: ${JSON.stringify(initialProfile)}`;
+                payload = { contents: [{ parts: [{ text: prompt }] }] };
+                break;
+
+            default:
+                throw new Error("Método inválido");
+        }
+
+        const result = await callGeminiAPI(payload);
+
+        // CAMBIO 4 (CLAVE): Limpiar el resultado de la API antes de usarlo
+        const cleanedResult = {
+            ...result,
+            calorias_totales: limpiarInputMacros(result.calorias_totales),
+            macros: {
+                proteinas: limpiarInputMacros(result.macros?.proteinas),
+                carbohidratos: limpiarInputMacros(result.macros?.carbohidratos),
+                grasas: limpiarInputMacros(result.macros?.grasas)
+            }
+        };
+
+        // Ahora usamos el resultado limpio para actualizar el estado
+        setAnalysis(cleanedResult);
+        setMealName(cleanedResult.nombre_sugerido || `Comida #${history.length + 1}`);
+        
+        if (analysisMethod !== 'photo') {
+            setImageForHistory(createPlaceholderImage(cleanedResult.nombre_sugerido, methodDisplayNames[analysisMethod]));
+        }
+
+    } catch (err) {
+        setError('Error al analizar.');
+        console.error("Error en handleAnalyze:", err); // Añadido para mejor depuración
+    } finally {
+        setIsAnalyzing(false);
+    }
+};
+    // --- [MODIFICADO] Funciones para interactuar con Firestore ---
+    const handleGenerateMenu = async (ingredients) => { setIsGeneratingMenu(true); setModalContent({ type: 'dailyMenu', title: 'Generando Menú...', content: null, isLoading: true }); try { const prompt = `Eres nutricionista experto en longevidad. Crea un menú diario simple (desayuno, almuerzo, cena) y snacks de fruta, basado en el perfil y opcionalmente en estos ingredientes: ${ingredients}. Responde con un JSON con 'title' y keys para cada comida ('nombre' y 'descripcion'). Perfil: ${JSON.stringify(initialProfile)}`; const payload = { contents: [{ parts: [{ text: prompt }] }] }; const result = await callGeminiAPI(payload); setModalContent({ type: 'dailyMenu', title: result.title, content: result, isLoading: false }); await db.collection('users').doc(user.uid).collection('savedMenus').add({...result, createdAt: firebase.firestore.FieldValue.serverTimestamp()}); } catch (err) { setModalContent({ title: 'Error', content: 'No se pudo generar el menú.', isLoading: false }); } finally { setIsGeneratingMenu(false); } };
+    const handleGenerateRecipe = async (mealType) => { setIsGeneratingRecipe(true); setModalContent({ type: 'singleRecipe', title: `Generando ${mealType}...`, content: null, isLoading: true }); try { const prompt = `Eres nutricionista experto. Genera una receta simple para un ${mealType} saludable que incorpore fruta, basado en el perfil. Responde con un JSON con 'title', 'descripcion', 'ingredientes' (array) y 'instrucciones' (array). Perfil: ${JSON.stringify(initialProfile)}`; const payload = { contents: [{ parts: [{ text: prompt }] }] }; const result = await callGeminiAPI(payload); setModalContent({ type: 'singleRecipe', title: result.title, content: result, isLoading: false }); await db.collection('users').doc(user.uid).collection('savedRecipes').add({...result, createdAt: firebase.firestore.FieldValue.serverTimestamp()}); } catch (err) { setModalContent({ title: 'Error', content: 'No se pudo generar la receta.', isLoading: false }); } finally { setIsGeneratingRecipe(false); } };
+
+    // CORRECCIÓN AQUÍ 2: Se han añadido saltos de línea y ";"
+    const handleSaveToHistory = async () => {
+        if (!analysis || !imageForHistory) return;
+        const cleanedAnalysis = {
+            ...analysis,
+            macros: {
+                proteinas: limpiarInputMacros(analysis.macros?.proteinas),
+                carbohidratos: limpiarInputMacros(analysis.macros?.carbohidratos),
+                grasas: limpiarInputMacros(analysis.macros?.grasas)
+            }
+        };
+        const newEntry = {
+            mealName,
+            analysis: cleanedAnalysis,
+            imageUrl: imageForHistory,
+            method: analysisMethod,
+            originalInput: { text: textInput, barcode: barcode },
+            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        };
+        try {
+            await db.collection('users').doc(user.uid).collection('history').add(newEntry);
+            resetInputs();
+            setMealName('');
+        } catch (error) {
+            setError("No se pudo guardar la comida.");
+            console.error(error);
+        }
+    };
+
+    const handleDelete = async (id) => {
+        await db.collection('users').doc(user.uid).collection('history').doc(id).delete();
+    };
+    
+    const handleDeleteMenu = async (id) => {
+        await db.collection('users').doc(user.uid).collection('savedMenus').doc(id).delete();
+    };
+
+    const handleDeleteRecipe = async (id) => {
+        await db.collection('users').doc(user.uid).collection('savedRecipes').doc(id).delete();
+    };
+
+    const handleUpdateMealName = async (id, newName) => {
+        await db.collection('users').doc(user.uid).collection('history').doc(id).update({ mealName: newName });
+        setEditingHistoryId(null);
+    };
+
+            const handleAnalyzeDay = async () => { if (filteredHistory.length === 0 && !isSameDay(selectedDate, new Date())) { setModalContent({ title: 'Análisis del Día', content: 'No registraste comidas en esta fecha.', isLoading: false }); return; } setModalContent({ title: 'Analizando tu día...', content: '', isLoading: true }); const context = { userProfile: initialProfile, dailyGoals, meals: filteredHistory.map(m => ({ name: m.mealName, analysis: m.analysis })), time: new Date().toLocaleTimeString('es-ES') }; let prompt = `Eres nutricionista experto en longevidad. Analiza el día de un usuario con un breve análisis. Contexto: ${JSON.stringify(context)}. Tarea: `; if (isSameDay(selectedDate, new Date())) { prompt += `Analiza el progreso de HOY (${context.time}). Si no ha comido, da 2-3 consejos para empezar. Si ha comido, evalúa su ingesta y da un consejo principal y 1-2 recomendaciones para el RESTO DEL DÍA. Sé breve y amigable.`; } else { prompt += `Analiza un día PASADO. Haz un resumen, destaca un acierto y una oportunidad de mejora. Sé conciso.`; } prompt += ` Responde SOLO con un JSON: {"title": "string", "summary": [{"text": "string", "isHighlighted": boolean}] }. 'isHighlighted: true' solo para el consejo más importante.`; try { const payload = { contents: [{ parts: [{ text: prompt }] }] }; const result = await callGeminiAPI(payload); setModalContent({ title: result.title, content: result.summary, isLoading: false }); } catch (err) { setModalContent({ title: 'Error', content: 'No se pudo generar el análisis.', isLoading: false }); } };
+            const resetInputs = () => { setImage(null); setImageForHistory(null); setTextInput(''); setBarcode(''); setAnalysis(null); setError(''); setIsEditing(false); if (isScanning) stopScan(); if (isListening) recognitionRef.current?.stop(); };
+            const handleMethodChange = (method) => { resetInputs(); setView('main'); setAnalysisMethod(method); };
+            const handleStartEditing = () => { setEditedAnalysis(JSON.parse(JSON.stringify(analysis))); setIsEditing(true); }; const handleCancelEditing = () => setIsEditing(false); const handleEditedInputChange = (index, newName) => { const newItems = [...editedAnalysis.ingredientes_detectados]; newItems[index] = newName; setEditedAnalysis({...editedAnalysis, ingredientes_detectados: newItems});}; const handleDeleteIngredient = (index) => { const newItems = editedAnalysis.ingredientes_detectados.filter((_,i) => i !== index); setEditedAnalysis({...editedAnalysis, ingredientes_detectados: newItems});}; const handleAddIngredient = () => { setEditedAnalysis({...editedAnalysis, ingredientes_detectados: [...editedAnalysis.ingredientes_detectados, "Nuevo"]});}; const handleReevaluate = async () => { setIsAnalyzing(true); setError(''); try { const prompt = `Re-evalúa el análisis con estos ingredientes: ${editedAnalysis.ingredientes_detectados.join(', ')}. Perfil: ${JSON.stringify(initialProfile)}`; const payload = { contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: imageBase64 } }] }] }; const result = await callGeminiAPI(payload); setAnalysis(result); setIsEditing(false); } catch (err) { setError('Error al re-evaluar.'); } finally { setIsAnalyzing(false); } };
+            const renderAnalysisInput = () => { switch (analysisMethod) { case 'photo': return (<div><div className="border-2 border-dashed rounded-lg p-4 text-center">{image ? (<img src={image} alt="Comida" className="max-h-64 mx-auto rounded-md"/>) : (<div className="flex flex-col items-center justify-center h-48"><Icon name="photo_camera" style={{fontSize: '3rem'}} className="text-gray-400"/><p>Sube una foto</p></div>)}<input type="file" ref={fileInputRef} onChange={handleImageChange} accept="image/*" className="hidden"/></div><button onClick={() => fileInputRef.current.click()} className="w-full mt-4 flex items-center justify-center gap-2 bg-gray-600 text-white font-bold py-3 px-4 rounded-lg"><Icon name="upload_file"/> {image ? 'Cambiar' : 'Subir'} Foto</button></div>); case 'text': return (<div><h3 className="text-lg font-semibold mb-2">Describe tu comida</h3><textarea value={textInput} onChange={(e) => setTextInput(e.target.value)} maxLength="500" className="w-full p-3 border-2 rounded-lg h-36" placeholder="Ej: Pollo a la plancha con arroz..."></textarea><p className="text-right text-sm text-gray-500 mt-1">{textInput.length}/500</p></div>); case 'voice': return (<div className="flex flex-col items-center"><button onClick={handleToggleListening} className={`w-24 h-24 rounded-full flex items-center justify-center ${isListening ? 'bg-red-500 pulse' : 'bg-green-500'} text-white`}><Icon name={isListening ? 'mic_off' : 'mic'} style={{fontSize: '3rem'}} /></button><p className="mt-4 font-semibold">{isListening ? 'Escuchando...' : 'Presiona para hablar'}</p><textarea value={textInput} readOnly className="w-full mt-4 p-3 bg-gray-100 border-2 rounded-lg h-28" placeholder="Transcripción..."></textarea></div>); case 'barcode': return (<div><div id={scannerContainerId} className="w-full bg-gray-100 rounded-lg"></div>{!isScanning && !barcode && <button onClick={() => setIsScanning(true)} className="w-full mt-4 flex items-center justify-center gap-2 bg-blue-500 text-white font-bold py-3 px-4 rounded-lg"><Icon name="barcode_scanner"/> Iniciar</button>}{isScanning && <button onClick={() => stopScan()} className="w-full mt-4 flex items-center justify-center gap-2 bg-red-500 text-white font-bold py-3 px-4 rounded-lg"><Icon name="stop_circle"/> Detener</button>}<div className="mt-4"><label className="text-sm">O ingresa el código:</label><input type="text" value={barcode} onChange={e => setBarcode(e.target.value)} className="w-full p-2 mt-1 border-2 rounded-lg"/></div></div>); default: return null; } };
+            const isAnalyzeDisabled = isAnalyzing || (analysisMethod === 'photo' && !image) || ((analysisMethod === 'text' || analysisMethod === 'voice') && !textInput.trim()) || (analysisMethod === 'barcode' && !barcode.trim());
+
+            return (
+                <>
+                    {modalContent && <GenericModal title={modalContent.title} content={modalContent.content} isLoading={modalContent.isLoading} type={modalContent.type} onClose={() => setModalContent(null)} />}
+                    {selectedMeal && <MealDetailModal meal={selectedMeal} onClose={() => setSelectedMeal(null)} />}
+                    
+                    <div className="min-h-screen bg-gray-50 pb-20">
+                        <main className="container mx-auto p-4 sm:p-6 lg:p-8">
+                             {currentView === 'main' && (
+                                <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                                    <div className="bg-white p-6 rounded-2xl shadow-lg border relative">
+                                        { isAnalyzing && <AnalysisLoader /> }
+                                        <h2 className="text-2xl font-bold mb-4 text-center">Análisis por {methodDisplayNames[analysisMethod]}</h2>
+                                        {renderAnalysisInput()}
+                                        <button onClick={handleAnalyze} disabled={isAnalyzeDisabled} className="w-full mt-4 flex items-center justify-center gap-2 bg-green-500 text-white font-bold py-3 px-4 rounded-lg hover:bg-green-600 disabled:bg-green-300"><Icon name="analytics"/> Analizar</button>
+                                        {error && <p className="text-red-500 text-sm text-center mt-2">{error}</p>}
+                                        
+                                        {analysis && (
+                                            <div className="mt-6 border-t pt-4 animate-fade-in">
+                                                {!isEditing ? (
+                                                     <>
+                                                        <div className="flex justify-between items-start"><h3 className="text-xl font-bold">Resultado: {analysis.nombre_sugerido}</h3>{analysisMethod === 'photo' && ( <button onClick={handleStartEditing} className="text-gray-500 hover:text-blue-600 p-1"><Icon name="edit"/></button> )}</div>
+                                                        <p className="text-2xl font-bold">{analysis.calorias_totales} <span className="text-lg">kcal</span></p>
+                                                        <div className="mt-4 grid grid-cols-2 gap-4"><div><h4 className="font-bold">Macros</h4><MacroDisplay macros={analysis.macros} /></div><div><h4 className="font-bold">Ingredientes</h4><ul className="text-sm list-disc list-inside">{analysis.ingredientes_detectados.map((ing, i) => <li key={i}>{ing}</li>)}</ul></div></div>
+                                                        {analysis.consejo_saludable && ( <div className="mt-6 bg-blue-50 border-l-4 border-blue-400 p-4 rounded-r-lg"><h4 className="font-bold text-blue-800 mb-1 flex items-center gap-2"><Icon name="lightbulb" /> Consejo</h4><p className="text-sm text-blue-700">{analysis.consejo_saludable}</p></div> )}
+                                                        <div className="mt-4"><input type="text" value={mealName} onChange={(e) => setMealName(e.target.value)} placeholder="Nombre de la comida" className="w-full p-2 border rounded-md"/><button onClick={handleSaveToHistory} className="w-full mt-2 bg-blue-500 text-white font-bold py-2 px-4 rounded-lg hover:bg-blue-600">Guardar</button></div>
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <h3 className="text-xl font-bold">Editando Análisis</h3>
+                                                        <ul className="mt-2 space-y-1">{editedAnalysis.ingredientes_detectados.map((ing, i) => <li key={i} className="flex items-center gap-2"><input type="text" value={ing} onChange={(e) => handleEditedInputChange(i, e.target.value)} className="w-full p-1 border rounded" /><button onClick={() => handleDeleteIngredient(i)} className="text-red-500"><Icon name="delete"/></button></li>)}</ul>
+                                                        <button onClick={handleAddIngredient} className="text-sm text-blue-600 mt-2">+ Añadir</button>
+                                                        <div className="flex gap-2 mt-4"><button onClick={handleCancelEditing} className="flex-1 bg-gray-200 py-2 rounded-lg">Cancelar</button><button onClick={handleReevaluate} className="flex-1 bg-green-500 text-white py-2 rounded-lg">Re-evaluar</button></div>
+                                                    </>
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+                                    <div className="bg-white p-6 rounded-2xl shadow-lg border">
+                                        <WeekNavigator selectedDate={selectedDate} onDateSelect={setSelectedDate} history={history} />
+                                        <h2 className="text-xl font-bold text-center capitalize">{isSameDay(selectedDate, new Date()) ? '¡Así vas hoy!' : 'Resumen del día'}</h2>
+                                        <div className="mt-4 pt-4 border-t">
+                                            <DailyProgress consumption={dailySummary} goals={dailyGoals} />
+                                            <button onClick={handleAnalyzeDay} className="w-full mt-4 flex items-center justify-center gap-2 bg-purple-500 text-white font-bold py-3 px-4 rounded-lg hover:bg-purple-600"><Icon name="lightbulb"/> Analizar mi Día</button>
+                                        </div>
+                                        <h2 className="mt-8 text-xl font-bold text-center pb-4 border-b">Historial de Comidas</h2>
+                                        <div className="space-y-4 max-h-[55vh] overflow-y-auto pr-2 pt-4">
+                                            {filteredHistory?.length > 0 ? filteredHistory.map(item => (
+                                                <div key={item.id} className="flex items-start p-4 border rounded-lg bg-white">
+                                                    <img src={item.imageUrl} alt={item.mealName} className="w-20 h-20 object-cover rounded-md mr-4 cursor-pointer" onClick={() => setSelectedMeal(item)}/>
+                                                    <div className="flex-grow">
+                                                        {editingHistoryId === item.id ? ( <input type="text" defaultValue={item.mealName} className="font-bold text-lg p-1 border rounded w-full" autoFocus onBlur={(e) => handleUpdateMealName(item.id, e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') handleUpdateMealName(item.id, e.target.value); if (e.key === 'Escape') setEditingHistoryId(null); }} /> ) : ( <div className="flex items-center gap-2" onClick={() => setSelectedMeal(item)}><p className="font-bold text-lg cursor-pointer">{item.mealName}</p><button onClick={(e) => { e.stopPropagation(); setEditingHistoryId(item.id);}} className="text-gray-400 hover:text-blue-500 p-1"><Icon name="edit" style={{fontSize: '1rem'}}/></button></div> )}
+                                                        <p className="text-sm text-gray-500">{(item.createdAt?.toDate ? item.createdAt.toDate() : new Date()).toLocaleString('es-ES', { timeStyle: 'short' })}</p>
+                                                        <p className="text-md font-semibold text-green-600 mt-1">{item.analysis?.calorias_totales} kcal</p>
+                                                    </div>
+                                                    <button onClick={(e) => { e.stopPropagation(); handleDelete(item.id); }} className="text-gray-400 hover:text-red-500 p-1"><Icon name="delete" /></button>
+                                                </div>
+                                            )) : ( <div className="text-center py-10 text-gray-500"><p>{history.length === 0 ? 'Tu historial está vacío.' : 'No hay comidas para este día.'}</p></div> )}
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+                             {currentView === 'profile' && <ProfileComponent profileData={initialProfile} onProfileSave={onProfileUpdate} onLogout={onLogout} />}
+                             {currentView === 'menuPlanner' && <MenuPlannerComponent onGenerateMenu={handleGenerateMenu} isGeneratingMenu={isGeneratingMenu} savedMenus={savedMenus} onSelectMenu={(menu) => setModalContent({type: 'dailyMenu', title: menu.title, content: menu})} onGenerateRecipe={handleGenerateRecipe} isGeneratingRecipe={isGeneratingRecipe} savedRecipes={savedRecipes} onSelectRecipe={(recipe) => setModalContent({type: 'singleRecipe', title: recipe.title, content: recipe})} onDeleteMenu={handleDeleteMenu} onDeleteRecipe={handleDeleteRecipe} />}
+                             {currentView === 'progress' && <ProgressComponent history={history} goals={dailyGoals} profile={initialProfile} />}
+                        </main>
+                        <footer className="fixed bottom-0 left-0 right-0 z-20 bg-white shadow-[0_-2px_5px_rgba(0,0,0,0.1)] border-t">
+                            <div className="relative">
+                                <nav className="container mx-auto px-4 h-20 flex justify-around pt-0 pb-[calc(env(safe-area-inset-bottom)+1.40rem)]">
+                                    <button onClick={() => setView('main')} className={`flex flex-col items-center p-2 rounded-lg ${currentView === 'main' ? 'text-green-500' : 'text-gray-600'}`} title="Principal"><Icon name="restaurant" /><span className="text-xs">Comidas</span></button>
+                                    <button onClick={() => setView('menuPlanner')} className={`flex flex-col items-center p-2 rounded-lg ${currentView === 'menuPlanner' ? 'text-green-500' : 'text-gray-600'}`} title="Planificador"><Icon name="list_alt" /><span className="text-xs">Plan</span></button>
+                                    <div className="w-16 h-16"></div> {/* Espaciador */}
+                                    <button onClick={() => setView('progress')} className={`flex flex-col items-center p-2 rounded-lg ${currentView === 'progress' ? 'text-green-500' : 'text-gray-600'}`} title="Progreso"><Icon name="bar_chart" /><span className="text-xs">Progreso</span></button>
+                                    <button onClick={() => setView('profile')} className={`flex flex-col items-center p-2 rounded-lg ${currentView === 'profile' ? 'text-green-500' : 'text-gray-600'}`} title="Perfil"><Icon name="person" /><span className="text-xs">Perfil</span></button>
+                                </nav>
+                                <RadialMenu onMethodSelect={handleMethodChange} />
+                           </div>
+                        </footer>
+                    </div>
+                </>
+            );
+        };
+      
+        // --- [NUEVO] Componente principal que gestiona la autenticación y el flujo de la app ---
+        const App = () => {
+            const [user, setUser] = useState(null);
+            const [userProfile, setUserProfile] = useState(null);
+            const [loading, setLoading] = useState(true);
+
+            useEffect(() => {
+                const unsubscribeAuth = auth.onAuthStateChanged(currentUser => {
+                    setUser(currentUser);
+                    if (!currentUser) {
+                        setLoading(false);
+                        setUserProfile(null);
+                    }
+                });
+                return () => unsubscribeAuth();
+            }, []);
+
+            useEffect(() => {
+                if (!user) return;
+                const userRef = db.collection('users').doc(user.uid);
+                const unsubscribeProfile = userRef.onSnapshot(doc => {
+                    if (doc.exists) {
+                        setUserProfile(doc.data());
+                    } else {
+                        // Perfil no existe, creamos uno inicial. El onboarding se activará.
+                        const initialProfile = { 
+                            name: user.displayName || user.email.split('@')[0], 
+                            email: user.email, 
+                            avatar: user.photoURL || null, 
+                            onboardingComplete: false 
+                        };
+                        userRef.set(initialProfile);
+                        setUserProfile(initialProfile);
+                    }
+                    setLoading(false);
+                });
+                return () => unsubscribeProfile();
+            }, [user]);
+
+            const handleOnboardingComplete = async (profileData) => {
+                const finalProfile = { ...profileData, onboardingComplete: true };
+                await db.collection('users').doc(user.uid).update(finalProfile);
+                setUserProfile(finalProfile);
+            };
+
+            const handleProfileUpdate = async (updatedProfile) => {
+                await db.collection('users').doc(user.uid).update(updatedProfile);
+                // El listener onSnapshot actualizará el estado local automáticamente
+            };
+
+            const handleLogout = () => {
+                auth.signOut();
+            };
+
+            if (loading) {
+                return <MainAppSkeleton />;
+            }
+            
+            if (!user) {
+                return <AuthComponent />;
+            }
+
+            if (user && userProfile && !userProfile.onboardingComplete) {
+                return <OnboardingWizard onOnboardingComplete={handleOnboardingComplete} />;
+            }
+
+            if (user && userProfile && userProfile.onboardingComplete) {
+                return <MainApp user={user} initialProfile={userProfile} onProfileUpdate={handleProfileUpdate} onLogout={handleLogout} />;
+            }
+            
+            return <MainAppSkeleton />; // Estado intermedio mientras se carga el perfil
+        }
+
+        const container = document.getElementById('root');
+        const root = ReactDOM.createRoot(container);
+        root.render(<App />);
+    </script>
+</body>
+</html>
